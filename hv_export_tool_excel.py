@@ -15,6 +15,12 @@ import multiprocessing as mp
 import gc
 import random
 from tqdm import tqdm
+import os
+import zipfile
+import gzip
+import tarfile
+import shutil
+
 
 # Create a logger
 logger = logging.getLogger(__name__)
@@ -53,22 +59,75 @@ def get_arguments():
 
 
 @log_decorator
+
+
+
 def unzip_all(zip_path, extract_path):
-    archive_type="highend"
-    with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+    archive_type = "highend"
+
+    # Extract the main zip
+    with zipfile.ZipFile(zip_path, "r") as zip_ref:
         zip_ref.extractall(extract_path)
+
+    # Continue processing nested archives until none remain
+    archives_found = True
+
+    while archives_found:
+        archives_found = False
+
         for root, dirs, files in os.walk(extract_path):
             for file in files:
-                if "export_metadata" in file.lower():
+                file_lower = file.lower()
+
+                if "export_metadata" in file_lower:
                     archive_type = "midrange"
+
                 logger.info(file)
-                if file.lower().endswith('.zip'):
-                    file_path = os.path.join(root, file)
-                    new_extract_path = os.path.join(root, file[:-4])
-                    os.makedirs(new_extract_path, exist_ok=True)
-                    with zipfile.ZipFile(file_path, 'r') as inner_zip_ref:
-                        inner_zip_ref.extractall(new_extract_path)
-                    os.remove(file_path)
+
+                file_path = os.path.join(root, file)
+
+                try:
+                    # Handle .tar.gz and .tgz
+                    if file_lower.endswith(".tar.gz") or file_lower.endswith(".tgz"):
+                        extract_dir = os.path.join(
+                            root,
+                            file[:-7] if file_lower.endswith(".tar.gz") else file[:-4]
+                        )
+
+                        os.makedirs(extract_dir, exist_ok=True)
+
+                        with tarfile.open(file_path, "r:gz") as tar:
+                            tar.extractall(extract_dir)
+
+                        os.remove(file_path)
+                        archives_found = True
+
+                    # Handle .zip
+                    elif file_lower.endswith(".zip"):
+                        extract_dir = os.path.join(root, file[:-4])
+
+                        os.makedirs(extract_dir, exist_ok=True)
+
+                        with zipfile.ZipFile(file_path, "r") as zip_ref:
+                            zip_ref.extractall(extract_dir)
+
+                        os.remove(file_path)
+                        archives_found = True
+
+                    # Handle plain .gz
+                    elif file_lower.endswith(".gz"):
+                        output_file = os.path.join(root, file[:-3])
+
+                        with gzip.open(file_path, "rb") as f_in:
+                            with open(output_file, "wb") as f_out:
+                                shutil.copyfileobj(f_in, f_out)
+
+                        os.remove(file_path)
+                        archives_found = True
+
+                except Exception as e:
+                    logger.error(f"Failed to extract {file_path}: {e}")
+
     return archive_type
 
 
